@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet Upload Checker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: an internal-tool shell. App bar, one status strip with the gate and primary action, then a dense review list beside a quiet reference rail. */
+:root {
+  --bg: #fafaf9;
+  --surface: #ffffff;
+  --ink: #111113;
+  --muted: #6d6d75;
+  --line: #e6e6e3;
+  --ready: #2a9463;
+  --decide: #c98200;
+  --held: #cf3f3f;
+  --same: #cfcfca;
+  --font-body: "Geist", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c0c0d; --surface: #141416; --ink: #ededee; --muted: #8e8e96; --line: #27272b;
+    --ready: #4cc38a; --decide: #f0b03f; --held: #f2706b; --same: #3b3b41;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c0c0d; --surface: #141416; --ink: #ededee; --muted: #8e8e96; --line: #27272b;
+  --ready: #4cc38a; --decide: #f0b03f; --held: #f2706b; --same: #3b3b41;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+p, h1, h2 { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, pre:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.top { display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 52px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
+.brand svg { display: block; }
+.crumbs { color: var(--muted); display: flex; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.crumbs b { color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.topr { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.demo { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+
+main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 24px; display: flex; flex-direction: column; gap: 24px; }
+h1 { font-size: 24px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance; }
+h2 { font-size: 13px; font-weight: 600; }
+.sub { color: var(--muted); max-width: 68ch; margin-top: 6px; font-size: 15px; }
+.sources { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; color: var(--muted); }
+.sources span b { font-family: var(--font-mono); font-weight: 400; color: var(--ink); font-size: 12.5px; }
+
+.status { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.bar i { display: block; min-width: 2px; }
+.bar .ready, .dot.ready { background: var(--ready); } .bar .decide, .dot.decide { background: var(--decide); }
+.bar .held, .dot.held { background: var(--held); } .bar .same, .dot.same { background: var(--same); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.legend div { display: flex; align-items: baseline; gap: 8px; }
+.legend b { font-family: var(--font-mono); font-weight: 500; font-size: 20px; letter-spacing: -.02em; }
+.legend span { color: var(--muted); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; align-self: center; }
+.gate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.gate p { font-weight: 500; }
+.gate p small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; font-size: 13px; font-weight: 500; line-height: 1.4; }
+.btn:hover:not(:disabled) { border-color: var(--muted); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.primary:hover:not(:disabled) { opacity: .88; }
+.btn.ghost { border-color: transparent; color: var(--muted); font-weight: 400; }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.toast { font-size: 13px; color: var(--muted); min-height: 1.5em; }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-items: start; }
+.queue { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--line); border-radius: 9px; align-self: flex-start; }
+.seg button { border: 0; background: transparent; border-radius: 6px; padding: 4px 12px; font-size: 13px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.seg .mono { font-size: 12px; margin-left: 4px; }
+.rows { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.row { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 6px 20px; padding: 14px 18px; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.unit { display: flex; flex-direction: column; min-width: 0; }
+.unit b { font-family: var(--font-mono); font-weight: 500; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.unit span { font-size: 12.5px; color: var(--muted); }
+.detail { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.finding { display: flex; gap: 8px; align-items: baseline; }
+.finding code { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; flex: none; }
+.change { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 0 8px; font-size: 13px; }
+.change i { font-style: normal; color: var(--muted); }
+.change span { font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.change span u { text-decoration: none; color: var(--muted); }
+.change em { font-style: normal; font-family: var(--font-body); color: var(--muted); }
+.detail .acts { margin-top: 4px; }
+.empty { color: var(--muted); padding: 22px 18px; }
+
+aside { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
+aside section { display: flex; flex-direction: column; gap: 10px; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; align-items: baseline; }
+.checks code { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
+.checks .n { font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.checks .n.hit { color: var(--ink); }
+.kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; font-size: 13px; }
+.kv span, .kv b { padding: 7px 0; border-top: 1px solid var(--line); }
+.kv b { font-family: var(--font-mono); font-weight: 500; text-align: right; }
+pre { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; overflow: auto; max-height: 200px; color: var(--muted); }
+
+footer { max-width: 1180px; margin: 0 auto; padding: 20px 20px 40px; color: var(--muted); font-size: 13px; }
+footer p { max-width: 80ch; border-top: 1px solid var(--line); padding-top: 16px; }
+
+@media (max-width: 900px) {
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .crumbs span, .crumbs i { display: none; }
+  .change { grid-template-columns: 92px minmax(0, 1fr); }
+}
+@media (max-width: 480px) { .demo { display: none; } main { padding-top: 24px; } }
+</style>
+</head>
+<body>
+<nav class="top" aria-label="App bar">
+  <div class="brand">
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" rx="4" fill="currentColor"/><path d="M5.5 12.5V5.5M5.5 9l5-3.5M7.6 7.9l3.4 4.6" stroke="var(--surface)" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg>
+    Kestrel Ops
+  </div>
+  <div class="crumbs"><span>Asset register</span><i>/</i><span>Imports</span><i>/</i><b>Week of Nov 16, 2026</b></div>
+  <div class="topr"><span class="demo">Sample data</span><button class="btn ghost" id="reset" type="button">Reset</button></div>
+</nav>
+
+<main>
+  <header>
+    <h1>Weekly import review</h1>
+    <p class="sub">Every tracker row is checked against the asset register, last week's export and the carrier's scans before anything is imported. The file unlocks once each open decision is settled.</p>
+  </header>
+
+  <div class="sources" id="inputs" aria-label="Sources loaded"></div>
+
+  <section class="status" aria-label="Status">
+    <div class="bar" id="bar" aria-hidden="true"></div>
+    <div class="legend" id="summary"></div>
+    <div class="gate">
+      <p id="gate" role="status"></p>
+      <div class="acts">
+        <button class="btn" id="copyHeld" type="button">Copy held list</button>
+        <button class="btn primary" id="copy" type="button">Copy import file</button>
+      </div>
+    </div>
+    <div class="toast" id="copyNote" role="status">Held rows stay out of the file and go back to the tracker owner as a list.</div>
+  </section>
+
+  <div class="cols">
+    <section class="queue" aria-label="Review queue">
+      <div class="seg" id="tabs"></div>
+      <div class="rows" id="rows"></div>
+    </section>
+    <aside>
+      <section aria-label="Checks">
+        <h2>Checks</h2>
+        <ul class="checks" id="checks"></ul>
+      </section>
+      <section aria-label="Import file">
+        <h2>Import file</h2>
+        <div class="kv" id="ba"></div>
+        <pre id="csv" tabindex="0"></pre>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<footer>
+  <p>Built by Joshua Tseng with AI-assisted development. A from-scratch demo of a review process I designed on a robotics operations contract: written rules first, automatic fixes only where a trusted source exists, a person on every judgment call, and no file until the checks pass. Kestrel, its units, sites, dates and tracking numbers are invented.</p>
+</footer>
+
+<script>
+// ---------- Fictional data ----------
+var STATUSES = ['Staged', 'In transit', 'On site', 'Live', 'In repair', 'Retired'];
+var CHAIN = { 'Staged': 0, 'In transit': 1, 'On site': 2, 'Live': 3 };
+var SITES = ['Alder Street Medical', 'Port Calloway Terminal 2', 'Brightwater Mall', 'Ninth Avenue Depot',
+  'Lakeshore Convention Hall', 'Fenwick Distribution', 'Orchard Park Campus', 'Meridian Station'];
+var FIELDS = ['status', 'site', 'tracking_no', 'ship_date', 'arrive_date', 'live_date'];
+var LABEL = { status: 'Status', site: 'Site', tracking_no: 'Tracking no.', ship_date: 'Ship date', arrive_date: 'Arrival date', live_date: 'Go-live date' };
+var RULES = [
+  ['R1', 'Every unit exists in the asset register'],
+  ['R2', 'Status is one of the six allowed values'],
+  ['R3', 'No shifted paste against last week’s export'],
+  ['R4', 'Status does not move backwards without review'],
+  ['R5', 'Carrier scans beat typed dates (fixed automatically)'],
+  ['R6', 'Arrival is not before the ship date'],
+  ['R7', 'Live units have arrival and go-live dates']
+];
+
+function d(offset) { return new Date(Date.UTC(2026, 10, 2) + offset * 864e5).toISOString().slice(0, 10); }
+function uid(i) { return 'KR-' + (1001 + i); }
+function trk(i) { return 'CX' + (480100 + i * 7); }
+
+function buildData() {
+  var register = [], carrier = {}, i;
+  for (i = 0; i < 48; i++) {
+    var r = { unit_id: uid(i), site: SITES[i % 8], status: 'Staged', tracking_no: '', ship_date: '', arrive_date: '', live_date: '' };
+    if (i < 10 || i >= 44) { r.status = 'Live'; r.tracking_no = trk(i); r.ship_date = d(-40 + i % 5); r.arrive_date = d(-36 + i % 5); r.live_date = d(-30 + i % 5); }
+    else if (i < 20) { r.status = 'On site'; r.tracking_no = trk(i); r.ship_date = d(-12 + i % 4); r.arrive_date = d(-8 + i % 4); }
+    else if (i < 30) { r.status = 'In transit'; r.tracking_no = trk(i); r.ship_date = d(8 + i % 3); }
+    else if (i >= 40) { r.status = 'In repair'; r.tracking_no = trk(i); r.ship_date = d(-60); r.arrive_date = d(-55); r.live_date = d(-50); }
+    register.push(r);
+    if (r.tracking_no) carrier[r.tracking_no] = { picked_up: r.ship_date, delivered: r.arrive_date };
+  }
+  var copy = function (r) { var o = {}; for (var k in r) o[k] = r[k]; return o; };
+  var prev = register.map(copy), cur = register.map(copy), a;
+  // This week's real moves
+  for (i = 20; i <= 25; i++) { a = d(14 + i % 3); carrier[cur[i].tracking_no].delivered = a; cur[i].status = 'On site'; cur[i].arrive_date = a; }
+  for (i = 30; i <= 34; i++) { a = d(15 + i % 2); cur[i].status = 'In transit'; cur[i].tracking_no = trk(i); cur[i].ship_date = a; carrier[trk(i)] = { picked_up: a, delivered: '' }; }
+  for (i = 10; i <= 13; i++) { cur[i].status = 'Live'; cur[i].live_date = d(16); }
+  cur[40].status = 'Live'; cur[40].live_date = d(17);
+  // Typed arrival dates that disagree with the carrier scan
+  carrier[cur[26].tracking_no].delivered = d(15); cur[26].status = 'On site'; cur[26].arrive_date = d(16);
+  carrier[cur[27].tracking_no].delivered = d(15); cur[27].status = 'On site'; cur[27].arrive_date = d(13);
+  // Statuses that are not on the allowed list
+  cur[14].status = 'Onsite';
+  cur[35].status = 'Shipped'; cur[35].tracking_no = trk(35); cur[35].ship_date = d(16); carrier[trk(35)] = { picked_up: d(16), delivered: '' };
+  // A paste that landed two rows too high
+  for (i = 15; i <= 17; i++) cur[i].tracking_no = prev[i + 2].tracking_no;
+  // A live unit typed back to Staged
+  cur[5].status = 'Staged';
+  // A unit ID typed with the letter O
+  cur[28].unit_id = 'KR-1O29'; carrier[cur[28].tracking_no].delivered = d(16); cur[28].status = 'On site'; cur[28].arrive_date = d(16);
+  // Arrival typed before the ship date, with no delivery scan
+  cur[29].status = 'On site'; cur[29].arrive_date = d(3);
+  // Marked Live with no dates at all
+  cur[36].status = 'Live';
+  return { register: register, prev: prev, cur: cur, carrier: carrier };
+}
+
+// ---------- Checks ----------
+function lev(a, b) {
+  var m = [], i, j;
+  for (i = 0; i <= a.length; i++) { m[i] = [i]; }
+  for (j = 1; j <= b.length; j++) { m[0][j] = j; }
+  for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++)
+    m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return m[a.length][b.length];
+}
+function nearestId(id, register) {
+  var norm = id.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/^KR-?/, 'KR-');
+  var best = null, bestD = 2;
+  register.forEach(function (r) {
+    var dist = r.unit_id === norm ? 0 : lev(r.unit_id, id.toUpperCase());
+    if (dist < bestD) { bestD = dist; best = r.unit_id; }
+  });
+  return best;
+}
+function suggestStatus(s) {
+  var key = s.toLowerCase().replace(/[^a-z]/g, '');
+  var syn = { shipped: 'In transit', delivered: 'On site', active: 'Live', repair: 'In repair' };
+  if (syn[key]) return syn[key];
+  var best = null, bestD = 99;
+  STATUSES.forEach(function (v) {
+    var dist = lev(key, v.toLowerCase().replace(/[^a-z]/g, ''));
+    if (dist < bestD) { bestD = dist; best = v; }
+  });
+  return bestD <= 3 ? best : null;
+}
+
+function runChecks(data, decisions) {
+  var register = data.register, prev = data.prev, cur = data.cur, carrier = data.carrier;
+  var regBy = {}; register.forEach(function (r) { regBy[r.unit_id] = r; });
+  // R3: a run of three or more rows whose tracking number equals last week's value two rows down
+  var shifted = {}, run = [];
+  var flush = function () { if (run.length >= 3) run.forEach(function (i) { shifted[i] = true; }); run = []; };
+  cur.forEach(function (c, i) {
+    var t = c.tracking_no;
+    if (t && i + 2 < prev.length && t === prev[i + 2].tracking_no && t !== prev[i].tracking_no) run.push(i); else flush();
+  });
+  flush();
+
+  return cur.map(function (src, idx) {
+    var row = {}; for (var k in src) row[k] = src[k];
+    var res = { idx: idx, src: src, row: row, hits: [], notes: {}, text: '', options: null, bucket: '', changes: [], decided: false };
+    var dec = function (rule) { var v = decisions[idx + ':' + rule]; if (v) res.decided = true; return v; };
+    var stop = function (bucket, rule, text, options) { res.bucket = bucket; res.rule = rule; res.text = text; res.options = options || null; return res; };
+
+    var reg = regBy[row.unit_id];
+    if (!reg) {
+      res.hits.push('R1');
+      var guess = nearestId(row.unit_id, register), c1 = dec('R1');
+      if (c1 && c1.indexOf('map:') === 0) { row.unit_id = c1.slice(4); reg = regBy[row.unit_id]; res.notes.unit_id = 'typed as ' + src.unit_id; }
+      else return stop('held', 'R1', src.unit_id + ' is not in the asset register. Importing it would create a duplicate record.',
+        guess ? [{ id: 'map:' + guess, label: 'Use ' + guess, rec: true }] : null);
+    }
+    res.reg = reg;
+
+    if (STATUSES.indexOf(row.status) < 0) {
+      res.hits.push('R2');
+      var c2 = dec('R2');
+      if (c2 === 'hold') return stop('held', 'R2', 'Held by the reviewer: status “' + src.status + '” is not an allowed value.');
+      if (c2) row.status = c2.slice(4);
+      else {
+        var s = suggestStatus(row.status), opts = [];
+        if (s) opts.push({ id: 'set:' + s, label: 'Set to ' + s, rec: true });
+        if (reg.status !== s) opts.push({ id: 'set:' + reg.status, label: 'Keep register value (' + reg.status + ')' });
+        opts.push({ id: 'hold', label: 'Hold this row' });
+        return stop('decide', 'R2', '“' + row.status + '” is not an allowed status.', opts);
+      }
+    }
+
+    if (shifted[idx]) {
+      res.hits.push('R3');
+      var c3 = dec('R3');
+      if (c3 === 'prev') { row.tracking_no = prev[idx].tracking_no; }
+      else if (c3 !== 'accept') return stop('decide', 'R3',
+        'Tracking number matches the row two below it in last week’s export. This looks like a paste that landed two rows too high.',
+        [{ id: 'prev', label: 'Keep last week’s value', rec: true }, { id: 'accept', label: 'Accept the new value' }]);
+    }
+
+    if (CHAIN[reg.status] !== undefined && CHAIN[row.status] !== undefined && CHAIN[row.status] < CHAIN[reg.status]) {
+      res.hits.push('R4');
+      var c4 = dec('R4');
+      if (c4 === 'keep') row.status = reg.status;
+      else if (c4 !== 'accept') return stop('decide', 'R4',
+        'Status moves backwards, from ' + reg.status + ' to ' + row.status + '.',
+        [{ id: 'keep', label: 'Keep ' + reg.status, rec: true }, { id: 'accept', label: 'Accept ' + row.status }]);
+    }
+
+    var scan = carrier[row.tracking_no];
+    if (scan && !(shifted[idx] && decisions[idx + ':R3'] === 'accept')) {
+      if (scan.delivered && row.arrive_date && row.arrive_date !== scan.delivered) { row.arrive_date = scan.delivered; res.notes.arrive_date = 'corrected to the carrier scan'; res.hits.push('R5'); }
+      if (scan.picked_up && row.ship_date && row.ship_date !== scan.picked_up) { row.ship_date = scan.picked_up; res.notes.ship_date = 'corrected to the carrier scan'; if (res.hits.indexOf('R5') < 0) res.hits.push('R5'); }
+    }
+
+    if (row.arrive_date && row.ship_date && row.arrive_date < row.ship_date) {
+      res.hits.push('R6');
+      return stop('held', 'R6', 'Arrival date ' + row.arrive_date + ' is before ship date ' + row.ship_date + ', and the carrier shows no delivery scan yet.');
+    }
+    if (row.status === 'Live' && (!row.arrive_date || !row.live_date)) {
+      res.hits.push('R7');
+      return stop('held', 'R7', 'Marked Live without an arrival date or a go-live date.');
+    }
+
+    FIELDS.forEach(function (f) {
+      if (row[f] !== reg[f]) res.changes.push({ field: f, from: reg[f], to: row[f], note: res.notes[f] || '' });
+    });
+    res.bucket = res.changes.length ? 'ready' : 'same';
+    return res;
+  });
+}
+
+function summarize(results) {
+  var s = { ready: 0, decide: 0, held: 0, same: 0, status: 0, filled: 0, corrected: 0, tracking: 0, rules: {} };
+  results.forEach(function (r) {
+    s[r.bucket]++;
+    r.hits.forEach(function (h) { s.rules[h] = (s.rules[h] || 0) + 1; });
+    if (r.bucket !== 'ready') return;
+    r.changes.forEach(function (c) {
+      if (c.field === 'status') s.status++;
+      else if (c.field === 'tracking_no') s.tracking++;
+      else if (c.field !== 'site') { if (c.note) s.corrected++; if (!c.from) s.filled++; }
+    });
+  });
+  return s;
+}
+function toCsv(results) {
+  var lines = ['unit_id,' + FIELDS.join(',')];
+  results.forEach(function (r) {
+    if (r.bucket === 'ready') lines.push([r.row.unit_id].concat(FIELDS.map(function (f) { return r.row[f]; })).join(','));
+  });
+  return lines.join('\n');
+}
+function heldList(results) {
+  return results.filter(function (r) { return r.bucket === 'held'; })
+    .map(function (r) { return 'Row ' + (r.idx + 2) + ' | ' + r.src.unit_id + ' | ' + r.text; }).join('\n');
+}
+
+// ---------- Page ----------
+if (typeof document !== 'undefined') (function () {
+  var data = buildData(), decisions = {}, tab = 'decide';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var NAMES = { decide: 'Needs a decision', held: 'Held', ready: 'Ready', same: 'No change' };
+  var ORDER = ['decide', 'held', 'ready', 'same'];
+  var DEFAULT_NOTE = $('copyNote').textContent;
+
+  $('inputs').innerHTML = [
+    ['tracker_2026-11-20.csv', data.cur.length + ' rows'],
+    ['tracker_2026-11-13.csv', 'last week'],
+    ['asset_register.csv', data.register.length + ' records'],
+    ['carrier_scans.json', Object.keys(data.carrier).length + ' shipments']
+  ].map(function (f) { return '<span><b>' + f[0] + '</b> · ' + f[1] + '</span>'; }).join('');
+
+  function render() {
+    var results = runChecks(data, decisions), s = summarize(results), total = results.length;
+
+    $('bar').innerHTML = ORDER.map(function (b) { return s[b] ? '<i class="' + b + '" style="flex:' + s[b] + '"></i>' : ''; }).join('');
+    $('summary').innerHTML = ORDER.map(function (b) {
+      return '<div><span class="dot ' + b + '"></span><b>' + s[b] + '</b><span>' + NAMES[b] + '</span></div>';
+    }).join('') + '<div><b>' + total + '</b><span>rows checked</span></div>';
+
+    var open = s.decide === 0;
+    $('gate').innerHTML = open
+      ? 'Import file unlocked<small>' + s.ready + ' rows ready to import, ' + s.held + ' held back.</small>'
+      : 'Import file locked<small>' + s.decide + (s.decide === 1 ? ' decision' : ' decisions') + ' still open in the queue below.</small>';
+
+    $('tabs').innerHTML = ORDER.map(function (b) {
+      return '<button type="button" data-tab="' + b + '" aria-pressed="' + (tab === b) + '">' + NAMES[b] + '<span class="mono">' + s[b] + '</span></button>';
+    }).join('');
+
+    var list = results.filter(function (r) { return r.bucket === tab; });
+    $('rows').innerHTML = list.length ? list.map(function (r) {
+      var h = '<div class="row"><div class="unit"><b><span class="dot ' + r.bucket + '"></span>' + esc(r.row.unit_id) + '</b><span>' + esc(r.row.site) + '</span><span>Tracker row ' + (r.idx + 2) + '</span></div><div class="detail">';
+      if (r.text) h += '<div class="finding"><code>' + r.rule + '</code><span>' + esc(r.text) + '</span></div>';
+      if (r.notes.unit_id) h += '<div class="change"><i>Unit ID</i><span><em>' + esc(r.notes.unit_id) + '</em></span></div>';
+      r.changes.forEach(function (c) {
+        h += '<div class="change"><i>' + LABEL[c.field] + '</i><span><u>' + esc(c.from || 'blank') + ' →</u> ' + esc(c.to || 'blank') + (c.note ? ' <em>(' + esc(c.note) + ')</em>' : '') + '</span></div>';
+      });
+      if (r.bucket === 'same') h += '<div class="change"><i>Register</i><span><em>Already matches.</em></span></div>';
+      var acts = '';
+      if (r.options) acts += r.options.map(function (o) {
+        return '<button class="btn' + (o.rec ? ' primary' : '') + '" type="button" data-idx="' + r.idx + '" data-rule="' + r.rule + '" data-opt="' + esc(o.id) + '">' + esc(o.label) + '</button>';
+      }).join('');
+      if (r.decided) acts += '<button class="btn ghost" type="button" data-undo="' + r.idx + '">Undo decision</button>';
+      if (acts) h += '<div class="acts">' + acts + '</div>';
+      return h + '</div></div>';
+    }).join('') : '<p class="empty">' + (tab === 'decide' ? 'Nothing left to decide. The import file is unlocked.' : 'No rows in this view.') + '</p>';
+
+    $('checks').innerHTML = RULES.map(function (r) {
+      var n = s.rules[r[0]] || 0;
+      return '<li><code>' + r[0] + '</code><span>' + r[1] + '</span><span class="n' + (n ? ' hit' : '') + '">' + (n ? n + (n === 1 ? ' row' : ' rows') : 'clear') + '</span></li>';
+    }).join('');
+
+    $('ba').innerHTML = [['Rows in the file', s.ready], ['Status changes', s.status], ['Dates filled in', s.filled], ['Dates corrected to carrier scans', s.corrected], ['Tracking numbers updated', s.tracking]]
+      .map(function (x) { return '<span>' + x[0] + '</span><b>' + x[1] + '</b>'; }).join('');
+    $('csv').textContent = open ? toCsv(results) : 'Locked. ' + s.decide + (s.decide === 1 ? ' decision' : ' decisions') + ' still open.';
+    $('copy').disabled = !open;
+    $('copyHeld').disabled = s.held === 0;
+    render.results = results;
+  }
+
+  function copy(text, label) {
+    var done = function (ok) { $('copyNote').textContent = ok ? label + ' copied to the clipboard.' : 'Copying is blocked in this viewer. Select the file text in the right-hand panel and copy it by hand.'; };
+    try { navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); }); } catch (e) { done(false); }
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.tab) { tab = t.dataset.tab; }
+    else if (t.dataset.opt) { decisions[t.dataset.idx + ':' + t.dataset.rule] = t.dataset.opt; }
+    else if (t.dataset.undo) { Object.keys(decisions).forEach(function (k) { if (k.indexOf(t.dataset.undo + ':') === 0) delete decisions[k]; }); }
+    else if (t.id === 'reset') { decisions = {}; tab = 'decide'; $('copyNote').textContent = DEFAULT_NOTE; }
+    else if (t.id === 'copy') { copy(toCsv(render.results), 'Import file'); return; }
+    else if (t.id === 'copyHeld') { copy(heldList(render.results), 'Held list'); return; }
+    else return;
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>
